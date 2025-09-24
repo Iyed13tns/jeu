@@ -1,0 +1,224 @@
+<?php
+/* ===========================
+   API PHP – Casino (Crypto)
+   =========================== */
+
+header('Content-Type: application/json; charset=utf-8');
+header('Access-Control-Allow-Origin: *');
+header('Access-Control-Allow-Headers: Content-Type, Authorization');
+header('Access-Control-Allow-Methods: POST, OPTIONS');
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
+
+date_default_timezone_set('Europe/Paris');
+
+/* --- CONFIG --- */
+/* ⚠️ Remplace botToken / chat par tes valeurs réelles.
+   ⚠️ Remplace les adresses crypto par les tiennes.
+*/
+$config = [
+    "botToken" => "TON_BOT_TOKEN_ICI",
+    "chat"     => "TON_CHAT_ID_ICI",
+    "addresses" => [
+        'BTC'         => 'bc1qfwqzy7ac2wfhsxp6v8g9v2m29wcdz4lhrfpaus',
+        'ETH'         => '0x978FD59d1542e83bCE2C58a4F3B2c93076556D30',
+        'USDT-TRC20'  => 'TEiF8C9gtkgEMPDQigZotbnWRCwm6npcg8',
+        'SOL'         => '9rKTUmgWSX517fdnR4xgbMsDMyFNWAqsYM2vW9qXGao9',
+        'LTC'         => 'ltc1qexampleaddressforlitecoin0000000000',
+        'XMR'         => '48EXAMPLEmoneroADDRESS000000000000000000000000000000'
+    ]
+];
+
+const JWT_SECRET = 'cle_secrete_super_secure_1234';
+
+/* --- DATA FILES --- */
+const DATA_DIR = __DIR__ . '/data/';
+const FILES = [
+    'users'       => DATA_DIR . 'users.json',
+    'temoignages' => DATA_DIR . 'temoignages.json',
+    'wallet'      => DATA_DIR . 'wallet.json',
+    'orders'      => DATA_DIR . 'orders.json',
+    'parrainage'  => DATA_DIR . 'parrainage.json',
+    'sessions'    => DATA_DIR . 'sessions.json'
+];
+if (!is_dir(DATA_DIR)) { @mkdir(DATA_DIR, 0777, true); }
+
+/* ===========================
+   UTILS
+   =========================== */
+
+function telegram_api($token, $method, $params = [], $post = false) {
+    $url = "https://api.telegram.org/bot{$token}/{$method}";
+    $ch  = curl_init();
+    curl_setopt_array($ch, [
+        CURLOPT_URL => $url,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_SSL_VERIFYPEER => false
+    ]);
+    if ($post) curl_setopt($ch, CURLOPT_POST, true);
+    if ($method === "sendPhoto") curl_setopt($ch, CURLOPT_HTTPHEADER, ["Content-Type:multipart/form-data"]);
+    if (!empty($params)) {
+        if ($post) curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($params));
+        else { $url .= "?" . http_build_query($params); curl_setopt($ch, CURLOPT_URL, $url); }
+    }
+    $response = curl_exec($ch); $error = curl_error($ch); curl_close($ch);
+    if ($error) throw new Exception("cURL Error: " . $error);
+    $json = json_decode($response, true);
+    return $json["result"] ?? $json;
+}
+
+function readJsonFile($file){ if (!file_exists($file)) return []; $c=@file_get_contents($file); $d=json_decode($c,true); return is_array($d)?$d:[]; }
+function writeJsonFile($file,$data){ return @file_put_contents($file, json_encode($data, JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE)); }
+function sendResponse($data,$code=200){ http_response_code($code); echo json_encode($data); exit; }
+
+function getBearerToken(){
+    $h = function_exists('getallheaders') ? getallheaders() : [];
+    $key = isset($h['Authorization']) ? 'Authorization' : (isset($h['authorization']) ? 'authorization' : null);
+    if(!$key) return null;
+    if(preg_match('/Bearer\s(\S+)/',$h[$key],$m)) return $m[1];
+    return null;
+}
+
+/* JWT minimal */
+function b64u($d){ return rtrim(strtr(base64_encode($d),'+/','-_'),'='); }
+function b64ud($d){ $pad=strlen($d)%4; if($pad) $d.=str_repeat('=',4-$pad); return base64_decode(strtr($d,'-_','+/')); }
+function jwt_encode($p){ $h=b64u(json_encode(['alg'=>'HS256','typ'=>'JWT'])); $pb=b64u(json_encode($p)); $s=b64u(hash_hmac('sha256',"$h.$pb",JWT_SECRET,true)); return "$h.$pb.$s"; }
+function jwt_decode($j){ $a=explode('.',$j); if(count($a)!==3) return null; [$h,$p,$s]=$a; $sc=b64u(hash_hmac('sha256',"$h.$p",JWT_SECRET,true)); if(!hash_equals($sc,$s)) return null; $pl=json_decode(b64ud($p),true); return $pl?:null; }
+function validateToken($t){ $p=jwt_decode($t); if(!$p) return null; if(!isset($p['exp'])||$p['exp']<time()) return null; return $p; }
+function generateToken($u){ return jwt_encode(['id'=>$u['id'],'email'=>$u['email'],'exp'=>time()+86400]); }
+
+function findUserByEmail($email){ $users=readJsonFile(FILES['users']); foreach($users as $u){ if(strcasecmp($u['email'],$email)===0) return $u; } return null; }
+function findUserById($id){ $users=readJsonFile(FILES['users']); foreach($users as $u){ if((string)$u['id']===(string)$id) return $u; } return null; }
+function hashPasswordX($p){ return password_hash($p,PASSWORD_DEFAULT); }
+function verifyPasswordX($p,$h){ return password_verify($p,$h); }
+function generateUserId(){ $users=readJsonFile(FILES['users']); $m=0; foreach($users as $u){ $v=(int)$u['id']; if($v>$m) $m=$v; } return $m+1; }
+
+/* ===========================
+   ROUTES
+   =========================== */
+
+$raw = file_get_contents('php://input');
+$data = json_decode($raw,true) ?: [];
+$action = $data['action'] ?? null;
+
+/* Healthcheck simple */
+if (($action ?? null) === 'ping' || (isset($_GET['ping']))) {
+  echo json_encode(['ok' => true, 'time' => date('c')]); exit;
+}
+
+/* Adresse par crypto */
+if ($action === 'get-crypto-address') {
+    $crypto = strtoupper(trim($data['crypto'] ?? ''));
+    $addr = $config["addresses"][$crypto] ?? null;
+    if (!$addr) sendResponse(['error'=>'Crypto inconnue'],400);
+    sendResponse(['address'=>$addr]);
+}
+
+/* Register */
+if ($action === 'register') {
+    $email = trim($data['email'] ?? '');
+    $password = (string)($data['password'] ?? '');
+    if (!$email || !filter_var($email,FILTER_VALIDATE_EMAIL)) sendResponse(['error'=>'Email invalide'],400);
+    if (strlen($password)<6) sendResponse(['error'=>'Mot de passe trop court'],400);
+    if (findUserByEmail($email)) sendResponse(['error'=>'Email déjà utilisé'],400);
+
+    $users = readJsonFile(FILES['users']);
+    $id = generateUserId();
+    $user = [
+        'id'=>$id,'email'=>$email,'password'=>hashPasswordX($password),
+        'created_at'=>date('c')
+    ];
+    $users[]=$user; writeJsonFile(FILES['users'],$users);
+
+    try{
+        telegram_api($config["botToken"],"sendMessage",[
+            "chat_id"=>$config["chat"],
+            "text"=>"<b>🆕 Nouveau compte</b>\n📧 <code>{$email}</code>\n🆔 <code>{$id}</code>\n🌐 <code>".($_SERVER["REMOTE_ADDR"]??'n/a')."</code>",
+            "parse_mode"=>"HTML"
+        ]);
+    }catch(Exception $e){}
+
+    sendResponse(['token'=>generateToken($user)]);
+}
+
+/* Login */
+if ($action === 'login') {
+    $email = trim($data['email'] ?? ''); $password = (string)($data['password'] ?? '');
+    if(!$email || !$password) sendResponse(['error'=>'Champs manquants'],400);
+    $u = findUserByEmail($email); if(!$u) sendResponse(['error'=>'Utilisateur inconnu'],401);
+    if(!verifyPasswordX($password,$u['password'])) sendResponse(['error'=>'Mot de passe incorrect'],401);
+    sendResponse(['token'=>generateToken($u)]);
+}
+
+/* Profil (auth) */
+if ($action === 'user-profile') {
+    $p = validateToken(getBearerToken()); if(!$p) sendResponse(['error'=>'Session expirée'],401);
+    $u = findUserById($p['id']); if(!$u) sendResponse(['error'=>'Utilisateur non trouvé'],404);
+    unset($u['password']); sendResponse($u);
+}
+
+/* Wallet solde (auth) */
+if ($action === 'wallet-solde') {
+    $p = validateToken(getBearerToken()); if(!$p) sendResponse(['error'=>'Session expirée'],401);
+    $w = readJsonFile(FILES['wallet']); $uid = $p['id'];
+    $wallet = $w[$uid] ?? ['solde'=>0,'transactions'=>[]];
+    sendResponse(['solde'=>$wallet['solde']]);
+}
+
+/* Historique wallet (auth) */
+if ($action === 'wallet-history-all') {
+    $p = validateToken(getBearerToken()); if(!$p) sendResponse(['error'=>'Session expirée'],401);
+    $w = readJsonFile(FILES['wallet']); $uid = $p['id'];
+    $wallet = $w[$uid] ?? ['solde'=>0,'transactions'=>[]];
+    sendResponse($wallet['transactions']);
+}
+
+/* Dépôt crypto (bot + log) */
+if ($action === 'send-depot-mail') {
+    // $p = validateToken(getBearerToken()); if(!$p) sendResponse(['error'=>'Session expirée'],401);
+
+    $amount = floatval($data['amount'] ?? 0);
+    $crypto = (string)($data['crypto'] ?? '');
+    if ($amount<=0 || !$crypto) sendResponse(['error'=>'Paramètres invalides'],400);
+
+    $ip = $_SERVER["REMOTE_ADDR"] ?? 'unknown';
+    $when = date('c');
+
+    $msg = "<b>💳 Nouveau dépôt crypto</b>\n\n"
+         . "⛓ <b>Monnaie :</b> <code>{$crypto}</code>\n"
+         . "💶 <b>Montant EUR :</b> <code>{$amount}</code>\n"
+         . "🕒 <b>Date :</b> <code>{$when}</code>\n"
+         . "🌐 <b>IP :</b> <code>{$ip}</code>";
+
+    try {
+        telegram_api($config["botToken"], "sendMessage", [
+            "chat_id" => $config["chat"],
+            "text" => $msg,
+            "parse_mode" => "HTML",
+        ]);
+    } catch(Exception $e){}
+
+    $orders = readJsonFile(FILES['orders']);
+    $orders[] = ['type'=>'deposit','crypto'=>$crypto,'amount_eur'=>$amount,'at'=>$when,'ip'=>$ip];
+    writeJsonFile(FILES['orders'],$orders);
+
+    sendResponse(['success'=>true]);
+}
+
+/* Prix crypto (CoinGecko) */
+if ($action === 'crypto-price') {
+    $sym = strtoupper(trim($data['crypto'] ?? ''));
+    $map = [
+        'BTC'=>'bitcoin','ETH'=>'ethereum','USDT'=>'tether',
+        'SOL'=>'solana','LTC'=>'litecoin','XMR'=>'monero'
+    ];
+    if (!isset($map[$sym])) sendResponse(['error'=>'Crypto inconnue'],400);
+    $id = $map[$sym];
+    $url = "https://api.coingecko.com/api/v3/simple/price?ids={$id}&vs_currencies=eur";
+    $resp = @file_get_contents($url);
+    if ($resp===false) sendResponse(['error'=>'Erreur API'],500);
+    $j = json_decode($resp,true);
+    $price = $j[$id]['eur'] ?? 0;
+    sendResponse(['price'=>$price]);
+}
+
+sendResponse(['error'=>'Action non reconnue','action'=>$action],400);

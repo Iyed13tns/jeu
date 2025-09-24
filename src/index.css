@@ -2,7 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-/* (optionnel) adoucir le rendu et fond sombre par défaut */
-:root { color-scheme: dark; }
-html, body, #root { height: 100%; }
-body { margin: 0; background: #000; }
+html, body, #root {
+  height: 100%;
+}
