@@ -1,36 +1,31 @@
 <?php
-/* ===========================
-   API PHP – Casino (Crypto)
-   =========================== */
 
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 header('Access-Control-Allow-Methods: POST, OPTIONS');
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); echo json_encode(['ok'=>true]); exit; }
 
 date_default_timezone_set('Europe/Paris');
 
-/* --- CONFIG --- */
-/* ⚠️ Remplace botToken / chat par tes valeurs réelles.
-   ⚠️ Remplace les adresses crypto par les tiennes.
+
 */
 $config = [
     "botToken" => "TON_BOT_TOKEN_ICI",
     "chat"     => "TON_CHAT_ID_ICI",
     "addresses" => [
-        'BTC'         => 'bc1qfwqzy7ac2wfhsxp6v8g9v2m29wcdz4lhrfpaus',
-        'ETH'         => '0x978FD59d1542e83bCE2C58a4F3B2c93076556D30',
-        'USDT-TRC20'  => 'TEiF8C9gtkgEMPDQigZotbnWRCwm6npcg8',
-        'SOL'         => '9rKTUmgWSX517fdnR4xgbMsDMyFNWAqsYM2vW9qXGao9',
-        'LTC'         => 'ltc1qexampleaddressforlitecoin0000000000',
-        'XMR'         => '48EXAMPLEmoneroADDRESS000000000000000000000000000000'
+        'BTC'         => '',
+        'ETH'         => '',
+        'USDT-TRC20'  => '',
+        'SOL'         => '',
+        'LTC'         => '',
+        'XMR'         => ''
     ]
 ];
 
-const JWT_SECRET = 'cle_secrete_super_secure_1234';
+const JWT_SECRET = '';
 
-/* --- DATA FILES --- */
+
 const DATA_DIR = __DIR__ . '/data/';
 const FILES = [
     'users'       => DATA_DIR . 'users.json',
@@ -68,7 +63,14 @@ function telegram_api($token, $method, $params = [], $post = false) {
 
 function readJsonFile($file){ if (!file_exists($file)) return []; $c=@file_get_contents($file); $d=json_decode($c,true); return is_array($d)?$d:[]; }
 function writeJsonFile($file,$data){ return @file_put_contents($file, json_encode($data, JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE)); }
-function sendResponse($data,$code=200){ http_response_code($code); echo json_encode($data); exit; }
+function sendResponse($data,$code=200){
+    http_response_code($code);
+    // Toujours renvoyer un JSON valide
+    if (!is_array($data)) $data = ['response'=>$data];
+    if (!headers_sent()) header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
 
 function getBearerToken(){
     $h = function_exists('getallheaders') ? getallheaders() : [];
@@ -102,13 +104,25 @@ $action = $data['action'] ?? null;
 
 /* Healthcheck simple */
 if (($action ?? null) === 'ping' || (isset($_GET['ping']))) {
-  echo json_encode(['ok' => true, 'time' => date('c')]); exit;
+  sendResponse(['ok' => true, 'time' => date('c')]);
 }
 
 /* Adresse par crypto */
 if ($action === 'get-crypto-address') {
     $crypto = strtoupper(trim($data['crypto'] ?? ''));
-    $addr = $config["addresses"][$crypto] ?? null;
+    // Gérer les variantes d'identifiants
+    $cryptoMap = [
+        'BTC' => 'BTC',
+        'ETH' => 'ETH',
+        'USDT' => 'USDT-TRC20',
+        'USDT-TRC20' => 'USDT-TRC20',
+        'LTC' => 'LTC',
+        'SOL' => 'SOL',
+        'XMR' => 'XMR',
+        'MONERO' => 'XMR'
+    ];
+    $key = $cryptoMap[$crypto] ?? null;
+    $addr = $key ? ($config["addresses"][$key] ?? null) : null;
     if (!$addr) sendResponse(['error'=>'Crypto inconnue'],400);
     sendResponse(['address'=>$addr]);
 }
@@ -127,7 +141,11 @@ if ($action === 'register') {
         'id'=>$id,'email'=>$email,'password'=>hashPasswordX($password),
         'created_at'=>date('c')
     ];
-    $users[]=$user; writeJsonFile(FILES['users'],$users);
+    $users[]=$user;
+
+    if (!writeJsonFile(FILES['users'],$users)) {
+        sendResponse(['error'=>'Impossible d\'écrire dans users.json'],500);
+    }
 
     try{
         telegram_api($config["botToken"],"sendMessage",[
@@ -174,17 +192,30 @@ if ($action === 'wallet-history-all') {
 
 /* Dépôt crypto (bot + log) */
 if ($action === 'send-depot-mail') {
-    // $p = validateToken(getBearerToken()); if(!$p) sendResponse(['error'=>'Session expirée'],401);
-
     $amount = floatval($data['amount'] ?? 0);
-    $crypto = (string)($data['crypto'] ?? '');
-    if ($amount<=0 || !$crypto) sendResponse(['error'=>'Paramètres invalides'],400);
+    $crypto = strtoupper((string)($data['crypto'] ?? ''));
+    $pseudo = trim($data['pseudo'] ?? '');
+    $email = trim($data['email'] ?? '');
+    // Gérer les variantes d'identifiants
+    $cryptoMap = [
+        'BTC' => 'BTC',
+        'ETH' => 'ETH',
+        'USDT' => 'USDT-TRC20',
+        'USDT-TRC20' => 'USDT-TRC20',
+        'LTC' => 'LTC',
+        'SOL' => 'SOL',
+        'XMR' => 'XMR',
+        'MONERO' => 'XMR'
+    ];
+    $key = $cryptoMap[$crypto] ?? null;
+    if ($amount<=0 || !$key) sendResponse(['error'=>'Paramètres invalides'],400);
 
     $ip = $_SERVER["REMOTE_ADDR"] ?? 'unknown';
     $when = date('c');
 
     $msg = "<b>💳 Nouveau dépôt crypto</b>\n\n"
-         . "⛓ <b>Monnaie :</b> <code>{$crypto}</code>\n"
+         . "👤 <b>Utilisateur :</b> <code>".htmlspecialchars($pseudo ?: $email)."</code>\n"
+         . "⛓ <b>Monnaie :</b> <code>{$key}</code>\n"
          . "💶 <b>Montant EUR :</b> <code>{$amount}</code>\n"
          . "🕒 <b>Date :</b> <code>{$when}</code>\n"
          . "🌐 <b>IP :</b> <code>{$ip}</code>";
@@ -198,7 +229,7 @@ if ($action === 'send-depot-mail') {
     } catch(Exception $e){}
 
     $orders = readJsonFile(FILES['orders']);
-    $orders[] = ['type'=>'deposit','crypto'=>$crypto,'amount_eur'=>$amount,'at'=>$when,'ip'=>$ip];
+    $orders[] = ['type'=>'deposit','crypto'=>$key,'amount_eur'=>$amount,'at'=>$when,'ip'=>$ip,'pseudo'=>$pseudo,'email'=>$email];
     writeJsonFile(FILES['orders'],$orders);
 
     sendResponse(['success'=>true]);
@@ -208,8 +239,8 @@ if ($action === 'send-depot-mail') {
 if ($action === 'crypto-price') {
     $sym = strtoupper(trim($data['crypto'] ?? ''));
     $map = [
-        'BTC'=>'bitcoin','ETH'=>'ethereum','USDT'=>'tether',
-        'SOL'=>'solana','LTC'=>'litecoin','XMR'=>'monero'
+        'BTC'=>'bitcoin','ETH'=>'ethereum','USDT'=>'tether','USDT-TRC20'=>'tether',
+        'SOL'=>'solana','LTC'=>'litecoin','XMR'=>'monero','MONERO'=>'monero'
     ];
     if (!isset($map[$sym])) sendResponse(['error'=>'Crypto inconnue'],400);
     $id = $map[$sym];
@@ -221,4 +252,5 @@ if ($action === 'crypto-price') {
     sendResponse(['price'=>$price]);
 }
 
+/* Si aucune action reconnue */
 sendResponse(['error'=>'Action non reconnue','action'=>$action],400);

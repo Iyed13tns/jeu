@@ -1,0 +1,26 @@
+[
+    {
+        "id": 1,
+        "email": "iyeye@dudud.com",
+        "password": "$2y$12$mUPHGCTs0KiFeOR7NX3eWuM8\/3QdmRaQURGKiU2GFqRpbNROiw0Cq",
+        "created_at": "2025-10-06T00:31:05+02:00"
+    },
+    {
+        "id": 2,
+        "email": "hrhghvecfj@jhnveifh.cjr",
+        "password": "$2y$12$eQ2K2L2WQi59ElBdRW.O5OeehO9AzoyudViv7Ztkyd.VxiTUE5hdu",
+        "created_at": "2025-10-06T00:34:38+02:00"
+    },
+    {
+        "id": 3,
+        "email": "hdcbuc@jbrcfn.com",
+        "password": "$2y$12$5oEyLCvvCnR.yMMafCX6EutrnlqX\/bjTfhrV08B\/CTnoN08Bymf2S",
+        "created_at": "2025-10-06T00:40:30+02:00"
+    },
+    {
+        "id": 4,
+        "email": "rvve@urjuc.rr",
+        "password": "$2y$12$H8oOa9\/hiQacPZHEtvDzAOfWXqeqSUCn88ZFewyRvMpuoIFJOUll.",
+        "created_at": "2025-10-06T00:53:14+02:00"
+    }
+]

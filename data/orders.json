@@ -1,0 +1,18 @@
+[
+    {
+        "type": "deposit",
+        "crypto": "BTC",
+        "amount_eur": 50,
+        "at": "2025-10-05T23:01:44+02:00",
+        "ip": "127.0.0.1"
+    },
+    {
+        "type": "deposit",
+        "crypto": "SOL",
+        "amount_eur": 50,
+        "at": "2025-10-06T00:36:29+02:00",
+        "ip": "127.0.0.1",
+        "pseudo": "test",
+        "email": "test@test.com"
+    }
+]
