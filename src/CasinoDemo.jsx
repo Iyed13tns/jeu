@@ -1,14 +1,11 @@
 import React, { useEffect, useState } from "react";
 
-/* ---------------- Utils ---------------- */
 const cls = (...arr) => arr.filter(Boolean).join(" ");
 const currency = (n) =>
   new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(n);
 
-/* 👉 Utilise le proxy Vite (voir vite.config.js) */
 const API_URL = "/api.php";
 
-/* Appel API + garde-fous quand la réponse est vide/incorrecte */
 async function api(action, data = {}, withAuth = false) {
   const headers = { "Content-Type": "application/json" };
   if (withAuth) {
@@ -33,7 +30,6 @@ async function api(action, data = {}, withAuth = false) {
   return json;
 }
 
-/* Placeholder image */
 function placeholderImage(title = "Jeu") {
   return (
     "data:image/svg+xml;utf8," +
@@ -48,7 +44,6 @@ function placeholderImage(title = "Jeu") {
   );
 }
 
-/* --------------- Données --------------- */
 const GAMES = [
   { id: "g1", title: "Trésor Aztec", cat: "slots", provider: "Studio A", rtp: 96.2, volatility: "Moyenne", image: "/images/games/aztec-treasure.jpg" },
   { id: "g2", title: "Roulette Royale", cat: "table", provider: "Studio B", rtp: 97.3, volatility: "—", image: "/images/games/roulette-royale.jpg" },
@@ -64,7 +59,6 @@ const GAMES = [
   { id: "g12", title: "Book of Luck", cat: "slots", provider: "Studio E", rtp: 96.4, volatility: "Moyenne", image: "/images/games/book-of-luck.jpg" },
 ];
 
-/* ------------ Local Storage ------------ */
 const LS = { session: "cv_session" };
 const loadSession = () => {
   try {
@@ -79,7 +73,6 @@ const saveSession = (s) => {
   } catch {}
 };
 
-/* ---------------- UI ---------------- */
 const Badge = ({ children }) => (
   <span className="inline-flex items-center rounded-full border border-gray-700 bg-gray-900/60 px-2.5 py-1 text-xs font-medium text-gray-200">
     {children}
@@ -114,7 +107,6 @@ const Input = ({ label, ...props }) => (
   </label>
 );
 
-/* ---------------- Header ---------------- */
 const Header = ({ navigate, route, session, onLogout }) => (
   <header className="sticky top-0 z-50 backdrop-blur bg-black/70 border-b border-gray-800">
     <div className="mx-auto max-w-7xl px-4 py-3 flex items-center gap-3 text-gray-100">
@@ -147,7 +139,6 @@ const Header = ({ navigate, route, session, onLogout }) => (
   </header>
 );
 
-/* ----------- Composant Hero ----------- */
 function Hero({ onCta }) {
   return (
     <section className="mx-auto max-w-3xl px-4 py-12 text-center">
@@ -158,7 +149,6 @@ function Hero({ onCta }) {
   );
 }
 
-/* ----------- GamesGrid ----------- */
 function GamesGrid({ onPlay }) {
   return (
     <section className="mx-auto max-w-7xl px-4 py-8 sm:py-10">
@@ -182,7 +172,6 @@ function GamesGrid({ onPlay }) {
   );
 }
 
-/* ----------- PromotionsPage ----------- */
 function PromotionsPage() {
   const promos = [
     { id: 1, title: "Bonus de bienvenue 100%", text: "Votre premier dépôt est doublé." },
@@ -207,7 +196,169 @@ function PromotionsPage() {
   );
 }
 
-/* ----------- App principale ----------- */
+function PaymentPage({ session, onBack, onPaid }) {
+  const [amount, setAmount] = useState("50");
+  const [crypto, setCrypto] = useState("SOL");
+  const [address, setAddress] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState(false);
+
+  const CRYPTOS = [
+    { value: "SOL", label: "Solana (SOL)" },
+    { value: "BTC", label: "Bitcoin (BTC)" },
+    { value: "ETH", label: "Ethereum (ETH)" },
+    { value: "USDT-TRC20", label: "Tether (USDT TRC20)" },
+    { value: "LTC", label: "Litecoin (LTC)" },
+    { value: "XMR", label: "Monero (XMR)" }
+  ];
+
+  useEffect(() => {
+    setAddress("");
+    setError("");
+    api("get-crypto-address", { crypto })
+      .then(res => setAddress(res.address))
+      .catch(e => setError("Impossible de récupérer l'adresse de dépôt"));
+  }, [crypto]);
+
+  async function handlePay() {
+    setLoading(true);
+    setError("");
+    setSuccess(false);
+    try {
+      const payload = {
+        amount: Number(amount),
+        crypto,
+        pseudo: session?.pseudo || "",
+        email: session?.email || "",
+      };
+      await api("send-depot-mail", payload, false);
+      setSuccess(true);
+      setTimeout(() => {
+        onPaid && onPaid();
+      }, 1800);
+    } catch (e) {
+      setError(e.message || "Erreur lors du dépôt.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleCopy() {
+    if (address) {
+      navigator.clipboard.writeText(address);
+    }
+  }
+
+  return (
+    <section className="mx-auto max-w-md px-4 py-10 text-gray-100">
+      <h2 className="text-2xl font-bold mb-6">Paiement requis pour jouer</h2>
+      <div className="grid gap-4">
+        <Input
+          label="Montant (€)"
+          type="number"
+          min="10"
+          step="1"
+          value={amount}
+          onChange={e => setAmount(e.target.value)}
+        />
+        <label className="grid gap-1 text-sm">
+          <span className="font-medium text-gray-200">Crypto</span>
+          <select
+            className="w-full rounded-2xl border border-gray-700 bg-black/60 text-gray-100 px-3 py-3 outline-none focus:ring-2 focus:ring-yellow-500"
+            value={crypto}
+            onChange={e => setCrypto(e.target.value)}
+          >
+            {CRYPTOS.map(c => (
+              <option key={c.value} value={c.value}>{c.label}</option>
+            ))}
+          </select>
+        </label>
+        {address && (
+          <div className="bg-gray-800 rounded-xl p-3 flex items-center justify-between">
+            <span className="break-all">{address}</span>
+            <button className="ml-2 px-2 py-1 bg-yellow-500 text-black rounded" onClick={handleCopy}>Copier</button>
+          </div>
+        )}
+        {error && <div className="text-sm text-red-400">{error}</div>}
+        {success && <div className="text-green-400 font-semibold">Dépôt envoyé, vous recevrez les instructions.</div>}
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={onBack} disabled={loading}>Retour</Button>
+          <Button onClick={handlePay} disabled={loading || !address}>Payer maintenant</Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function LoginForm({ onDone, goRegister }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const res = await api("login", { email, password });
+      localStorage.setItem("jwt", JSON.stringify(res.token));
+      onDone && onDone({ email, hasDeposit: false });
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form className="max-w-xs mx-auto mt-10 p-6 bg-gray-900 rounded-2xl" onSubmit={handleLogin}>
+      <h2 className="text-xl font-bold mb-4">Connexion</h2>
+      <Input label="Email" type="email" value={email} onChange={e => setEmail(e.target.value)} required />
+      <Input label="Mot de passe" type="password" value={password} onChange={e => setPassword(e.target.value)} required />
+      {error && <div className="text-red-400 text-sm mt-2">{error}</div>}
+      <Button type="submit" disabled={loading} className="w-full mt-4">Se connecter</Button>
+      <div className="mt-3 text-sm text-gray-400">
+        Pas de compte ?{" "}
+        <button type="button" className="underline" onClick={goRegister}>Créer un compte</button>
+      </div>
+    </form>
+  );
+}
+
+function RegisterForm({ onDone }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function handleRegister(e) {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const res = await api("register", { email, password });
+      localStorage.setItem("jwt", JSON.stringify(res.token));
+      onDone && onDone({ email, hasDeposit: false });
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form className="max-w-xs mx-auto mt-10 p-6 bg-gray-900 rounded-2xl" onSubmit={handleRegister}>
+      <h2 className="text-xl font-bold mb-4">Créer un compte</h2>
+      <Input label="Email" type="email" value={email} onChange={e => setEmail(e.target.value)} required />
+      <Input label="Mot de passe" type="password" value={password} onChange={e => setPassword(e.target.value)} required />
+      {error && <div className="text-red-400 text-sm mt-2">{error}</div>}
+      <Button type="submit" disabled={loading} className="w-full mt-4">S'inscrire</Button>
+    </form>
+  );
+}
+
 export default function CasinoDemo() {
   const [route, setRoute] = useState("home");
   const [session, _setSession] = useState(null);
@@ -226,6 +377,7 @@ export default function CasinoDemo() {
     setRoute(r);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+
   function onLogout() {
     _setSession(null);
     saveSession(null);
@@ -234,11 +386,7 @@ export default function CasinoDemo() {
   }
 
   function handlePlay(g) {
-    if (!session) {
-      setRoute("login");
-      return;
-    }
-    if (!session.hasDeposit) {
+    if (!session || !session.hasDeposit) {
       setRoute("payment");
       setGame(g);
       return;
@@ -259,8 +407,18 @@ export default function CasinoDemo() {
 
       {route === "casino" && <GamesGrid onPlay={handlePlay} />}
       {route === "promos" && <PromotionsPage />}
-
-      {/* Ajoute ici les autres pages (paiement, login, register, etc) si besoin */}
+      {route === "payment" && game && (
+        <PaymentPage
+          session={session}
+          onBack={() => setRoute("casino")}
+          onPaid={() => {
+            setRoute("casino");
+            setGame(null);
+          }}
+        />
+      )}
+      {route === "login" && <LoginForm onDone={s => { _setSession(s); navigate("home"); }} goRegister={() => navigate("register")} />}
+      {route === "register" && <RegisterForm onDone={s => { _setSession(s); navigate("home"); }} />}
     </div>
   );
 }
