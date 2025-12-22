@@ -115,37 +115,48 @@ const Input = ({ label, ...props }) => (
   </label>
 );
 
-const Header = ({ navigate, route, session, onLogout }) => (
-  <header className="sticky top-0 z-50 backdrop-blur bg-black/70 border-b border-gray-800">
-    <div className="mx-auto max-w-7xl px-4 py-3 flex items-center gap-3 text-gray-100">
-      <div onClick={() => navigate("home")} className="flex items-center gap-2 cursor-pointer">
-        <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-yellow-400 to-purple-600 grid place-items-center text-black font-extrabold">CV</div>
-        <div className="font-extrabold text-lg">Casino Vitrine</div>
+const Header = ({ navigate, route, session, onLogout }) => {
+  const handleDeposit = () => {
+    if (!session) {
+      navigate("login");
+    } else {
+      navigate("payment");
+    }
+  };
+  
+  return (
+    <header className="sticky top-0 z-50 backdrop-blur bg-black/70 border-b border-gray-800">
+      <div className="mx-auto max-w-7xl px-4 py-3 flex items-center gap-3 text-gray-100">
+        <div onClick={() => navigate("home")} className="flex items-center gap-2 cursor-pointer">
+          <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-yellow-400 to-purple-600 grid place-items-center text-black font-extrabold">CV</div>
+          <div className="font-extrabold text-lg">Casino Vitrine</div>
+        </div>
+        <nav className="ml-6 flex gap-2">
+          <Button variant={route === "home" ? "primary" : "ghost"} onClick={() => navigate("home")}>Accueil</Button>
+          <Button variant={route === "casino" ? "primary" : "ghost"} onClick={() => navigate("casino")}>Casino</Button>
+          <Button variant={route === "promos" ? "primary" : "ghost"} onClick={() => navigate("promos")}>Promotions</Button>
+        </nav>
+        <div className="ml-auto flex items-center gap-2">
+          {session ? (
+            <>
+              <Badge>
+                💰 <span className="text-yellow-400">{currency(session.balance || 0)}</span>
+              </Badge>
+              <Button variant="outline" onClick={handleDeposit}>Déposer</Button>
+              <Button variant="outline" onClick={() => navigate("dashboard")}>Tableau de bord</Button>
+              <Button onClick={onLogout}>Déconnexion</Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => navigate("login")}>Connexion</Button>
+              <Button onClick={() => navigate("register")}>S'inscrire</Button>
+            </>
+          )}
+        </div>
       </div>
-      <nav className="ml-6 flex gap-2">
-        <Button variant={route === "home" ? "primary" : "ghost"} onClick={() => navigate("home")}>Accueil</Button>
-        <Button variant={route === "casino" ? "primary" : "ghost"} onClick={() => navigate("casino")}>Casino</Button>
-        <Button variant={route === "promos" ? "primary" : "ghost"} onClick={() => navigate("promos")}>Promotions</Button>
-      </nav>
-      <div className="ml-auto flex items-center gap-2">
-        {session ? (
-          <>
-            <Badge>
-              💰 <span className="text-yellow-400">{currency(session.balance || 0)}</span>
-            </Badge>
-            <Button variant="outline" onClick={() => navigate("dashboard")}>Tableau de bord</Button>
-            <Button onClick={onLogout}>Déconnexion</Button>
-          </>
-        ) : (
-          <>
-            <Button variant="outline" onClick={() => navigate("login")}>Connexion</Button>
-            <Button onClick={() => navigate("register")}>S'inscrire</Button>
-          </>
-        )}
-      </div>
-    </div>
-  </header>
-);
+    </header>
+  );
+};
 
 function Hero({ onCta }) {
   return (
@@ -180,12 +191,21 @@ function GamesGrid({ onPlay }) {
   );
 }
 
-function PromotionsPage() {
+function PromotionsPage({ navigate, session }) {
   const promos = [
     { id: 1, title: "Bonus de bienvenue 100%", text: "Votre premier dépôt est doublé." },
     { id: 2, title: "Tournois exclusifs", text: "Classements et récompenses." },
     { id: 3, title: "Cashback hebdo", text: "5% de retour." },
   ];
+  
+  const handleDeposit = () => {
+    if (!session) {
+      navigate("login");
+    } else {
+      navigate("payment");
+    }
+  };
+  
   return (
     <section className="mx-auto max-w-7xl px-4 py-8 sm:py-10 grid gap-4 text-gray-100">
       <h2 className="text-xl sm:text-2xl font-bold">Promotions</h2>
@@ -194,7 +214,7 @@ function PromotionsPage() {
           <Card key={p.id} className="p-4">
             <div className="text-lg font-semibold text-yellow-400">{p.title}</div>
             <p className="text-sm text-gray-300 mt-2">{p.text}</p>
-            <Button className="mt-4 w-full" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
+            <Button className="mt-4 w-full" onClick={handleDeposit}>
               Déposer
             </Button>
           </Card>
@@ -255,13 +275,20 @@ function DashboardPage({ session, navigate }) {
   );
 }
 
-function PaymentPage({ session, onBack, onPaid }) {
+function PaymentPage({ session, onBack, onPaid, navigate }) {
   const [amount, setAmount] = useState("50");
   const [crypto, setCrypto] = useState("SOL");
   const [address, setAddress] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+  
+  // Rediriger vers login si pas de session
+  useEffect(() => {
+    if (!session && navigate) {
+      navigate("login");
+    }
+  }, [session, navigate]);
 
   const CRYPTOS = [
     { value: "SOL", label: "Solana (SOL)" },
@@ -526,12 +553,20 @@ export default function CasinoDemo() {
       )}
 
       {route === "casino" && <GamesGrid onPlay={handlePlay} />}
-      {route === "promos" && <PromotionsPage />}
+      {route === "promos" && <PromotionsPage navigate={navigate} session={session} />}
       {route === "dashboard" && <DashboardPage session={session} navigate={navigate} />}
       {route === "payment" && (
         <PaymentPage
           session={session}
-          onBack={() => setRoute(session ? "casino" : "home")}
+          navigate={navigate}
+          onBack={() => {
+            if (game) {
+              setRoute("casino");
+            } else {
+              setRoute(session ? "casino" : "home");
+            }
+            setGame(null);
+          }}
           onPaid={() => {
             if (session) {
               // Mettre à jour la session pour indiquer qu'un dépôt a été fait
@@ -539,7 +574,11 @@ export default function CasinoDemo() {
               _setSession(updatedSession);
               saveSession(updatedSession);
             }
-            setRoute(session ? "casino" : "home");
+            if (game) {
+              setRoute("casino");
+            } else {
+              setRoute(session ? "casino" : "home");
+            }
             setGame(null);
           }}
         />
