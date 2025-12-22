@@ -1,5 +1,29 @@
 <?php
 
+// Désactiver l'affichage des erreurs en production, mais les logger
+error_reporting(E_ALL);
+ini_set('display_errors', 0);
+ini_set('log_errors', 1);
+
+// Gestionnaire d'erreurs personnalisé pour capturer les erreurs fatales
+set_error_handler(function($errno, $errstr, $errfile, $errline) {
+    if (!(error_reporting() & $errno)) {
+        return false;
+    }
+    error_log("PHP Error [$errno]: $errstr in $errfile on line $errline");
+    return false;
+});
+
+register_shutdown_function(function() {
+    $error = error_get_last();
+    if ($error !== NULL && in_array($error['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_PARSE])) {
+        http_response_code(500);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error' => 'Erreur serveur interne'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+});
+
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
@@ -59,8 +83,25 @@ function telegram_api($token, $method, $params = [], $post = false) {
     return $json["result"] ?? $json;
 }
 
-function readJsonFile($file){ if (!file_exists($file)) return []; $c=@file_get_contents($file); $d=json_decode($c,true); return is_array($d)?$d:[]; }
-function writeJsonFile($file,$data){ return @file_put_contents($file, json_encode($data, JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE)); }
+function readJsonFile($file){ 
+    if (!file_exists($file)) return []; 
+    $c=@file_get_contents($file); 
+    if ($c === false) return [];
+    $d=json_decode($c,true); 
+    return is_array($d)?$d:[]; 
+}
+function writeJsonFile($file,$data){ 
+    $json = json_encode($data, JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE);
+    if ($json === false) {
+        error_log("JSON encode error: " . json_last_error_msg());
+        return false;
+    }
+    $result = @file_put_contents($file, $json, LOCK_EX);
+    if ($result === false) {
+        error_log("File write error for: " . $file);
+    }
+    return $result !== false;
+}
 function sendResponse($data,$code=200){
     http_response_code($code);
     // Toujours renvoyer un JSON valide
@@ -90,7 +131,19 @@ function findUserByEmail($email){ $users=readJsonFile(FILES['users']); foreach($
 function findUserById($id){ $users=readJsonFile(FILES['users']); foreach($users as $u){ if((string)$u['id']===(string)$id) return $u; } return null; }
 function hashPasswordX($p){ return password_hash($p,PASSWORD_DEFAULT); }
 function verifyPasswordX($p,$h){ return password_verify($p,$h); }
-function generateUserId(){ $users=readJsonFile(FILES['users']); $m=0; foreach($users as $u){ $v=(int)$u['id']; if($v>$m) $m=$v; } return $m+1; }
+function generateUserId(){ 
+    $users=readJsonFile(FILES['users']); 
+    $m=0; 
+    if (is_array($users)) {
+        foreach($users as $u){ 
+            if (isset($u['id'])) {
+                $v=(int)$u['id']; 
+                if($v>$m) $m=$v; 
+            }
+        }
+    }
+    return $m+1; 
+}
 
 /* ===========================
    ROUTES
@@ -130,33 +183,61 @@ if ($action === 'get-crypto-address') {
 
 /* Register */
 if ($action === 'register') {
-    $email = trim($data['email'] ?? '');
-    $password = (string)($data['password'] ?? '');
-    if (!$email || !filter_var($email,FILTER_VALIDATE_EMAIL)) sendResponse(['error'=>'Email invalide'],400);
-    if (strlen($password)<6) sendResponse(['error'=>'Mot de passe trop court'],400);
-    if (findUserByEmail($email)) sendResponse(['error'=>'Email déjà utilisé'],400);
+    try {
+        $email = trim($data['email'] ?? '');
+        $password = (string)($data['password'] ?? '');
+        if (!$email || !filter_var($email,FILTER_VALIDATE_EMAIL)) sendResponse(['error'=>'Email invalide'],400);
+        if (strlen($password)<6) sendResponse(['error'=>'Mot de passe trop court'],400);
+        if (findUserByEmail($email)) sendResponse(['error'=>'Email déjà utilisé'],400);
 
-    $users = readJsonFile(FILES['users']);
-    $id = generateUserId();
-    $user = [
-        'id'=>$id,'email'=>$email,'password'=>hashPasswordX($password),
-        'created_at'=>date('c')
-    ];
-    $users[]=$user;
+        $users = readJsonFile(FILES['users']);
+        $id = generateUserId();
+        $hashedPassword = hashPasswordX($password);
+        if (!$hashedPassword) {
+            sendResponse(['error'=>'Erreur lors du hachage du mot de passe'],500);
+        }
+        
+        $user = [
+            'id'=>$id,'email'=>$email,'password'=>$hashedPassword,
+            'created_at'=>date('c')
+        ];
+        $users[]=$user;
 
-    if (!writeJsonFile(FILES['users'],$users)) {
-        sendResponse(['error'=>'Impossible d\'écrire dans users.json'],500);
+        $writeResult = writeJsonFile(FILES['users'],$users);
+        if ($writeResult === false) {
+            $errorMsg = 'Impossible d\'écrire dans users.json';
+            if (!is_writable(FILES['users']) && file_exists(FILES['users'])) {
+                $errorMsg .= ' (fichier non accessible en écriture)';
+            } elseif (!is_writable(DATA_DIR)) {
+                $errorMsg .= ' (répertoire data non accessible en écriture)';
+            }
+            sendResponse(['error'=>$errorMsg],500);
+        }
+
+        // Notification Telegram (optionnel, ne bloque pas l'inscription)
+        if (!empty($config["botToken"]) && !empty($config["chat"]) && $config["botToken"] !== "TON_BOT_TOKEN_ICI") {
+            try{
+                telegram_api($config["botToken"],"sendMessage",[
+                    "chat_id"=>$config["chat"],
+                    "text"=>"<b>🆕 Nouveau compte</b>\n📧 <code>{$email}</code>\n🆔 <code>{$id}</code>\n🌐 <code>".($_SERVER["REMOTE_ADDR"]??'n/a')."</code>",
+                    "parse_mode"=>"HTML"
+                ]);
+            }catch(Exception $e){
+                // Ignorer les erreurs Telegram
+            }
+        }
+
+        $token = generateToken($user);
+        if (!$token) {
+            sendResponse(['error'=>'Erreur lors de la génération du token'],500);
+        }
+        
+        sendResponse(['token'=>$token]);
+    } catch (Exception $e) {
+        sendResponse(['error'=>'Erreur serveur: ' . $e->getMessage()],500);
+    } catch (Error $e) {
+        sendResponse(['error'=>'Erreur fatale: ' . $e->getMessage()],500);
     }
-
-    try{
-        telegram_api($config["botToken"],"sendMessage",[
-            "chat_id"=>$config["chat"],
-            "text"=>"<b>🆕 Nouveau compte</b>\n📧 <code>{$email}</code>\n🆔 <code>{$id}</code>\n🌐 <code>".($_SERVER["REMOTE_ADDR"]??'n/a')."</code>",
-            "parse_mode"=>"HTML"
-        ]);
-    }catch(Exception $e){}
-
-    sendResponse(['token'=>generateToken($user)]);
 }
 
 /* Login */
