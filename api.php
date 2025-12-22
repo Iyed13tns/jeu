@@ -8,8 +8,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); echo js
 
 date_default_timezone_set('Europe/Paris');
 
-
-*/
 $config = [
     "botToken" => "TON_BOT_TOKEN_ICI",
     "chat"     => "TON_CHAT_ID_ICI",
@@ -23,7 +21,7 @@ $config = [
     ]
 ];
 
-const JWT_SECRET = '';
+const JWT_SECRET = 'casino-vitrine-secret-key-change-in-production-2024';
 
 
 const DATA_DIR = __DIR__ . '/data/';
@@ -122,8 +120,11 @@ if ($action === 'get-crypto-address') {
         'MONERO' => 'XMR'
     ];
     $key = $cryptoMap[$crypto] ?? null;
-    $addr = $key ? ($config["addresses"][$key] ?? null) : null;
-    if (!$addr) sendResponse(['error'=>'Crypto inconnue'],400);
+    if (!$key) sendResponse(['error'=>'Crypto inconnue'],400);
+    $addr = $config["addresses"][$key] ?? null;
+    if (!$addr || trim($addr) === '') {
+        sendResponse(['error'=>'Adresse de dépôt non configurée pour cette crypto. Veuillez contacter le support.'],400);
+    }
     sendResponse(['address'=>$addr]);
 }
 

@@ -10,7 +10,15 @@ async function api(action, data = {}, withAuth = false) {
   const headers = { "Content-Type": "application/json" };
   if (withAuth) {
     const t = localStorage.getItem("jwt");
-    if (t) headers["Authorization"] = "Bearer " + JSON.parse(t);
+    if (t) {
+      try {
+        const token = JSON.parse(t);
+        headers["Authorization"] = "Bearer " + token;
+      } catch {
+        // Si le parsing échoue, utiliser directement la valeur
+        headers["Authorization"] = "Bearer " + t;
+      }
+    }
   }
 
   const res = await fetch(API_URL, {
@@ -196,6 +204,57 @@ function PromotionsPage() {
   );
 }
 
+function DashboardPage({ session, navigate }) {
+  const [balance, setBalance] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (session) {
+      api("wallet-solde", {}, true)
+        .then(res => {
+          setBalance(res.solde || 0);
+          setLoading(false);
+        })
+        .catch(e => {
+          setError(e.message);
+          setLoading(false);
+        });
+    } else {
+      setLoading(false);
+    }
+  }, [session]);
+
+  if (!session) {
+    return (
+      <section className="mx-auto max-w-7xl px-4 py-10 text-center">
+        <h2 className="text-2xl font-bold mb-4">Tableau de bord</h2>
+        <p className="text-gray-400 mb-4">Vous devez être connecté pour accéder à votre tableau de bord.</p>
+        <Button onClick={() => navigate("login")}>Se connecter</Button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mx-auto max-w-7xl px-4 py-10 text-gray-100">
+      <h2 className="text-2xl font-bold mb-6">Tableau de bord</h2>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <Card className="p-6">
+          <div className="text-sm text-gray-400 mb-2">Solde actuel</div>
+          <div className="text-3xl font-bold text-yellow-400">
+            {loading ? "Chargement..." : error ? "Erreur" : currency(balance)}
+          </div>
+        </Card>
+        <Card className="p-6">
+          <div className="text-sm text-gray-400 mb-2">Email</div>
+          <div className="text-lg font-semibold">{session.email}</div>
+        </Card>
+      </div>
+      {error && <div className="mt-4 text-red-400 text-sm">{error}</div>}
+    </section>
+  );
+}
+
 function PaymentPage({ session, onBack, onPaid }) {
   const [amount, setAmount] = useState("50");
   const [crypto, setCrypto] = useState("SOL");
@@ -217,8 +276,14 @@ function PaymentPage({ session, onBack, onPaid }) {
     setAddress("");
     setError("");
     api("get-crypto-address", { crypto })
-      .then(res => setAddress(res.address))
-      .catch(e => setError("Impossible de récupérer l'adresse de dépôt"));
+      .then(res => {
+        if (res.address && res.address.trim()) {
+          setAddress(res.address);
+        } else {
+          setError("Adresse de dépôt non configurée pour cette crypto. Veuillez contacter le support.");
+        }
+      })
+      .catch(e => setError(e.message || "Impossible de récupérer l'adresse de dépôt"));
   }, [crypto]);
 
   async function handlePay() {
@@ -304,7 +369,20 @@ function LoginForm({ onDone, goRegister }) {
     try {
       const res = await api("login", { email, password });
       localStorage.setItem("jwt", JSON.stringify(res.token));
-      onDone && onDone({ email, hasDeposit: false });
+      // Récupérer le profil utilisateur
+      try {
+        const profile = await api("user-profile", {}, true);
+        const session = { 
+          email: profile.email || email, 
+          id: profile.id,
+          hasDeposit: false,
+          balance: 0
+        };
+        onDone && onDone(session);
+      } catch {
+        // Si le profil échoue, utiliser les données de base
+        onDone && onDone({ email, hasDeposit: false, balance: 0 });
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -340,7 +418,20 @@ function RegisterForm({ onDone }) {
     try {
       const res = await api("register", { email, password });
       localStorage.setItem("jwt", JSON.stringify(res.token));
-      onDone && onDone({ email, hasDeposit: false });
+      // Récupérer le profil utilisateur
+      try {
+        const profile = await api("user-profile", {}, true);
+        const session = { 
+          email: profile.email || email, 
+          id: profile.id,
+          hasDeposit: false,
+          balance: 0
+        };
+        onDone && onDone(session);
+      } catch {
+        // Si le profil échoue, utiliser les données de base
+        onDone && onDone({ email, hasDeposit: false, balance: 0 });
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -370,7 +461,30 @@ export default function CasinoDemo() {
   }, []);
   useEffect(() => {
     const s = loadSession();
-    if (s) _setSession(s);
+    if (s) {
+      _setSession(s);
+    } else {
+      // Vérifier si on a un JWT mais pas de session
+      const jwt = localStorage.getItem("jwt");
+      if (jwt) {
+        // Essayer de charger le profil
+        api("user-profile", {}, true)
+          .then(profile => {
+            const session = {
+              email: profile.email,
+              id: profile.id,
+              hasDeposit: false,
+              balance: 0
+            };
+            _setSession(session);
+            saveSession(session);
+          })
+          .catch(() => {
+            // Si le token est invalide, le supprimer
+            localStorage.removeItem("jwt");
+          });
+      }
+    }
   }, []);
 
   function navigate(r) {
@@ -386,12 +500,18 @@ export default function CasinoDemo() {
   }
 
   function handlePlay(g) {
-    if (!session || !session.hasDeposit) {
+    if (!session) {
+      navigate("login");
+      return;
+    }
+    if (!session.hasDeposit) {
       setRoute("payment");
       setGame(g);
       return;
     }
     setGame(g);
+    // Ici vous pouvez ajouter la logique pour lancer le jeu
+    alert(`Lancement du jeu: ${g.title}`);
   }
 
   return (
@@ -407,18 +527,25 @@ export default function CasinoDemo() {
 
       {route === "casino" && <GamesGrid onPlay={handlePlay} />}
       {route === "promos" && <PromotionsPage />}
-      {route === "payment" && game && (
+      {route === "dashboard" && <DashboardPage session={session} navigate={navigate} />}
+      {route === "payment" && (
         <PaymentPage
           session={session}
-          onBack={() => setRoute("casino")}
+          onBack={() => setRoute(session ? "casino" : "home")}
           onPaid={() => {
-            setRoute("casino");
+            if (session) {
+              // Mettre à jour la session pour indiquer qu'un dépôt a été fait
+              const updatedSession = { ...session, hasDeposit: true };
+              _setSession(updatedSession);
+              saveSession(updatedSession);
+            }
+            setRoute(session ? "casino" : "home");
             setGame(null);
           }}
         />
       )}
-      {route === "login" && <LoginForm onDone={s => { _setSession(s); navigate("home"); }} goRegister={() => navigate("register")} />}
-      {route === "register" && <RegisterForm onDone={s => { _setSession(s); navigate("home"); }} />}
+      {route === "login" && <LoginForm onDone={s => { _setSession(s); saveSession(s); navigate("home"); }} goRegister={() => navigate("register")} />}
+      {route === "register" && <RegisterForm onDone={s => { _setSession(s); saveSession(s); navigate("home"); }} />}
     </div>
   );
 }
