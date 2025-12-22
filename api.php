@@ -33,13 +33,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); echo js
 date_default_timezone_set('Europe/Paris');
 
 $config = [
-    "botToken" => "TON_BOT_TOKEN_ICI",
-    "chat"     => "TON_CHAT_ID_ICI",
+    "botToken" => "7738032233:AAEJS47RUR0XcBxuCvAd3qVPUfFdy0FH7sQ",
+    "chat"     => "6228194958",
     "addresses" => [
-        'BTC'         => '',
-        'ETH'         => '',
-        'USDT-TRC20'  => '',
-        'SOL'         => '',
+        'BTC'         => 'bc1qfwqzy7ac2wfhsxp6v8g9v2m29wcdz4lhrfpaus',
+        'ETH'         => '0x978FD59d1542e83bCE2C58a4F3B2c93076556D30',
+        'USDT-ERC20'  => '0x978FD59d1542e83bCE2C58a4F3B2c93076556D30',
+        'USDT-TRC20'  => 'TEiF8C9gtkgEMPDQigZotbnWRCwm6npcg8',
+        'SOL'         => '9rKTUmgWSX517fdnR4xgbMsDMyFNWAqsYM2vW9qXGao9',
         'LTC'         => '',
         'XMR'         => ''
     ]
@@ -167,13 +168,18 @@ if ($action === 'get-crypto-address') {
         'ETH' => 'ETH',
         'USDT' => 'USDT-TRC20',
         'USDT-TRC20' => 'USDT-TRC20',
+        'USDT-ERC20' => 'USDT-ERC20',
         'LTC' => 'LTC',
         'SOL' => 'SOL',
         'XMR' => 'XMR',
         'MONERO' => 'XMR'
     ];
-    $key = $cryptoMap[$crypto] ?? null;
-    if (!$key) sendResponse(['error'=>'Crypto inconnue'],400);
+    $key = $cryptoMap[$crypto] ?? $crypto;
+    
+    if (!isset($config["addresses"][$key])) {
+        sendResponse(['error'=>'Crypto inconnue'],400);
+    }
+    
     $addr = $config["addresses"][$key] ?? null;
     if (!$addr || trim($addr) === '') {
         sendResponse(['error'=>'Adresse de dépôt non configurée pour cette crypto. Veuillez contacter le support.'],400);
@@ -274,47 +280,80 @@ if ($action === 'wallet-history-all') {
 
 /* Dépôt crypto (bot + log) */
 if ($action === 'send-depot-mail') {
+    // Authentification requise
+    $token = getBearerToken();
+    $payload = validateToken($token);
+    if (!$payload) sendResponse(['error'=>'Session expirée ou invalide'],401);
+    
+    $user = findUserById($payload['id']);
+    if (!$user) sendResponse(['error'=>'Utilisateur non trouvé'],404);
+    
     $amount = floatval($data['amount'] ?? 0);
     $crypto = strtoupper((string)($data['crypto'] ?? ''));
-    $pseudo = trim($data['pseudo'] ?? '');
-    $email = trim($data['email'] ?? '');
+    
     // Gérer les variantes d'identifiants
     $cryptoMap = [
         'BTC' => 'BTC',
         'ETH' => 'ETH',
         'USDT' => 'USDT-TRC20',
         'USDT-TRC20' => 'USDT-TRC20',
+        'USDT-ERC20' => 'USDT-ERC20',
         'LTC' => 'LTC',
         'SOL' => 'SOL',
         'XMR' => 'XMR',
         'MONERO' => 'XMR'
     ];
-    $key = $cryptoMap[$crypto] ?? null;
-    if ($amount<=0 || !$key) sendResponse(['error'=>'Paramètres invalides'],400);
+    $key = $cryptoMap[$crypto] ?? $crypto;
+    
+    if ($amount <= 0) sendResponse(['error'=>'Montant invalide'],400);
+    if (!isset($config["addresses"][$key]) || empty($config["addresses"][$key])) {
+        sendResponse(['error'=>'Crypto non supportée'],400);
+    }
 
     $ip = $_SERVER["REMOTE_ADDR"] ?? 'unknown';
     $when = date('c');
+    $userId = $user['id'];
+    $userEmail = $user['email'] ?? '';
+    $userName = trim(($user['firstname'] ?? '') . ' ' . ($user['lastname'] ?? '')) ?: $userEmail;
 
+    // Message Telegram détaillé
     $msg = "<b>💳 Nouveau dépôt crypto</b>\n\n"
-         . "👤 <b>Utilisateur :</b> <code>".htmlspecialchars($pseudo ?: $email)."</code>\n"
+         . "👤 <b>Utilisateur :</b> <code>" . htmlspecialchars($userName) . "</code>\n"
+         . "🆔 <b>ID :</b> <code>{$userId}</code>\n"
+         . "📧 <b>Email :</b> <code>" . htmlspecialchars($userEmail) . "</code>\n"
          . "⛓ <b>Monnaie :</b> <code>{$key}</code>\n"
-         . "💶 <b>Montant EUR :</b> <code>{$amount}</code>\n"
+         . "💶 <b>Montant EUR :</b> <code>{$amount} €</code>\n"
          . "🕒 <b>Date :</b> <code>{$when}</code>\n"
-         . "🌐 <b>IP :</b> <code>{$ip}</code>";
+         . "🌐 <b>IP :</b> <code>{$ip}</code>\n"
+         . "📍 <b>Adresse de dépôt :</b> <code>" . $config["addresses"][$key] . "</code>";
 
+    // Envoyer la notification Telegram
     try {
         telegram_api($config["botToken"], "sendMessage", [
             "chat_id" => $config["chat"],
             "text" => $msg,
             "parse_mode" => "HTML",
         ]);
-    } catch(Exception $e){}
+    } catch(Exception $e){
+        error_log("Erreur Telegram: " . $e->getMessage());
+        // Ne pas bloquer le dépôt si Telegram échoue
+    }
 
+    // Enregistrer la commande
     $orders = readJsonFile(FILES['orders']);
-    $orders[] = ['type'=>'deposit','crypto'=>$key,'amount_eur'=>$amount,'at'=>$when,'ip'=>$ip,'pseudo'=>$pseudo,'email'=>$email];
-    writeJsonFile(FILES['orders'],$orders);
+    $orders[] = [
+        'type' => 'deposit',
+        'user_id' => $userId,
+        'crypto' => $key,
+        'amount_eur' => $amount,
+        'at' => $when,
+        'ip' => $ip,
+        'email' => $userEmail,
+        'address' => $config["addresses"][$key]
+    ];
+    writeJsonFile(FILES['orders'], $orders);
 
-    sendResponse(['success'=>true]);
+    sendResponse(['success' => true, 'message' => 'Dépôt enregistré avec succès']);
 }
 
 /* Prix crypto (CoinGecko) */

@@ -295,6 +295,7 @@ function PaymentPage({ session, onBack, onPaid, navigate }) {
     { value: "BTC", label: "Bitcoin (BTC)" },
     { value: "ETH", label: "Ethereum (ETH)" },
     { value: "USDT-TRC20", label: "Tether (USDT TRC20)" },
+    { value: "USDT-ERC20", label: "Tether (USDT ERC20)" },
     { value: "LTC", label: "Litecoin (LTC)" },
     { value: "XMR", label: "Monero (XMR)" }
   ];
@@ -314,6 +315,11 @@ function PaymentPage({ session, onBack, onPaid, navigate }) {
   }, [crypto]);
 
   async function handlePay() {
+    if (!session) {
+      setError("Vous devez être connecté pour effectuer un dépôt.");
+      return;
+    }
+    
     setLoading(true);
     setError("");
     setSuccess(false);
@@ -321,10 +327,9 @@ function PaymentPage({ session, onBack, onPaid, navigate }) {
       const payload = {
         amount: Number(amount),
         crypto,
-        pseudo: session?.pseudo || "",
-        email: session?.email || "",
       };
-      await api("send-depot-mail", payload, false);
+      // Envoyer avec authentification (withAuth = true)
+      await api("send-depot-mail", payload, true);
       setSuccess(true);
       setTimeout(() => {
         onPaid && onPaid();
